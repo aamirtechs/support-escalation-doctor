@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Support Escalation Doctor - AamirTechs</title>
+<style>
+:root{--navy:#0b1f3a;--gold:#d4a72c;--bg:#f6f8fb;--ink:#1c2733;--muted:#5b6b7c;--line:#d9e1ea}
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;background:var(--bg);color:var(--ink)}
+header{background:var(--navy);color:#fff;padding:28px 20px;border-bottom:4px solid var(--gold)}
+header .wrap{max-width:880px;margin:0 auto}
+header h1{margin:0 0 6px;font-size:1.6rem}
+header p{margin:0;color:#c8d4e4}
+main{max-width:880px;margin:24px auto;padding:0 20px}
+.card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:20px;box-shadow:0 1px 3px rgba(11,31,58,.08)}
+label{display:block;font-weight:600;margin:14px 0 6px}
+.card>label:first-child{margin-top:0}
+textarea{width:100%;min-height:180px;padding:10px;border:1px solid var(--line);border-radius:8px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.85rem}
+input[type=text],input[type=number],select{padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:.95rem;width:100%}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-top:4px}
+.grid label{margin:0 0 6px}
+.row{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+button{background:var(--navy);color:#fff;border:0;border-radius:8px;padding:10px 18px;font-size:.95rem;cursor:pointer}
+button.alt{background:#fff;color:var(--navy);border:1px solid var(--navy)}
+button.gold{background:var(--gold);color:#0b1f3a;font-weight:600}
+pre{background:#0b1f3a;color:#eef3f9;border-radius:8px;padding:16px;overflow-x:auto;white-space:pre-wrap;word-break:break-word;min-height:60px;font-size:.85rem}
+footer{max-width:880px;margin:0 auto 32px;padding:0 20px;color:var(--muted);font-size:.9rem}
+footer a{color:var(--navy)}
+.hint{color:var(--muted);font-size:.85rem;margin-top:6px;font-weight:400}
+</style>
+</head>
+<body>
+<header><div class="wrap"><h1>Support Escalation Doctor</h1><p>Audit a support ticket CSV export for escalation and reopen problems: reopened tickets, repeated escalations, slow first escalations, reopened tickets with no agent reply, duplicate ids, and bad timestamps.</p></div></header>
+<main><div class="card">
+<label for="file">Input CSV file</label>
+<input type="file" id="file" accept=".csv,text/csv">
+<label for="input">Or paste the ticket CSV export</label>
+<textarea id="input" spellcheck="false" placeholder="Paste a ticket CSV export here, or load the sample."></textarea>
+<label>Options</label>
+<div class="grid">
+<div><label for="opt-reopen">Reopen days <span class="hint">(--reopen-days)</span></label><input type="number" id="opt-reopen" step="1" value="7"></div>
+<div><label for="opt-maxesc">Max escalations <span class="hint">(--max-escalations)</span></label><input type="number" id="opt-maxesc" step="1" value="2"></div>
+<div><label for="opt-eschours">Escalation hours <span class="hint">(--escalation-hours)</span></label><input type="number" id="opt-eschours" step="1" value="24"></div>
+<div><label for="opt-asof">As of date <span class="hint">(--as-of)</span></label><input type="text" id="opt-asof" value="2026-11-17"></div>
+</div>
+<div class="row"><button class="gold" id="run" type="button">Run check</button><button class="alt" id="sample" type="button">Load sample</button><button class="alt" id="download" type="button">Download report</button></div>
+<label for="out">Report</label>
+<pre id="out">Your report will appear here.</pre>
+</div></main>
+<footer>
+<p>Built by AamirTechs. <a href="https://aamirtechs.github.io/">All tools</a> | <a href="https://github.com/aamirtechs/support-escalation-doctor">Source</a></p>
+<p>Privacy: this tool runs 100% in your browser, nothing is uploaded.</p>
+</footer>
+<script id="core">
+// Pure logic port of support_escalation_doctor.py. No DOM access here.
+// window.runTool(csvText, options) returns the text report string.
+// options: reopenDays, maxEscalations, escalationHours, asOf.
+var RESOLVED_STATUSES = { solved: 1, resolved: 1, closed: 1 };
+var REOPENED_STATUSES = { reopened: 1, "re-opened": 1 };
+function pyRepr(v) {
+  if (v === null || v === undefined) return "None";
+  if (v === true) return "True";
+  if (v === false) return "False";
+  var s = String(v);
+  var esc = s.replace(/\\/g, "\\\\").replace(/\n/g, "\\n").replace(/\r/g, "\\r").replace(/\t/g, "\\t");
+  if (s.indexOf("'") >= 0 && s.indexOf('"') < 0) return '"' + esc + '"';
+  return "'" + esc.replace(/'/g, "\\'") + "'";
+}
+function parseCsv(text) {
+  var rows = [], row = [], cur = "", inQ = false, i, c;
+  for (i = 0; i < text.length; i++) {
+    c = text[i];
+    if (inQ) {
+      if (c === '"') {
+        if (text[i + 1] === '"') { cur += '"'; i++; } else { inQ = false; }
+      } else { cur += c; }
+    } else if (c === '"' && cur === "") { inQ = true; }
+    else if (c === ",") { row.push(cur); cur = ""; }
+    else if (c === "\r") {
+      if (text[i + 1] === "\n") i++;
+      row.push(cur); cur = ""; rows.push(row); row = [];
+    } else if (c === "\n") { row.push(cur); cur = ""; rows.push(row); row = []; }
+    else { cur += c; }
+  }
+  if (inQ || cur !== "" || row.length > 0) { row.push(cur); rows.push(row); }
+  return rows;
+}
+function pad2(n) { return (n < 10 ? "0" : "") + n; }
+function daysInMonth(y, m) {
+  return [31, ((y % 4 === 0 && y % 100 !== 0) || y % 400 === 0) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m - 1];
+}
+function makeTs(y, mo, d, h, mi, s, msFrac, offsetMin) {
+  if (mo < 1 || mo > 12 || d < 1 || d > daysInMonth(y, mo)) return null;
+  if (h > 23 || mi > 59 || s > 59) return null;
+  var ms = Date.UTC(y, mo - 1, d, h, mi, s, msFrac) - offsetMin * 60000;
+  var fmt = y + "-" + pad2(mo) + "-" + pad2(d) + " " + pad2(h) + ":" + pad2(mi);
+  return { ms: ms, fmt: fmt };
+}
+function parseTimestamp(text) {
+  if (text === null || text === undefined) return null;
+  var t = String(text).trim();
+  if (!t) return null;
+  var m = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ](\d{1,2}):(\d{1,2})(?::(\d{1,2})(?:\.(\d+))?)?)?\s*([Zz]|[+-]\d{2}:?\d{2})?$/.exec(t);
+  if (m) {
+    var off = 0;
+    if (m[8] && m[8] !== "Z" && m[8] !== "z") {
+      var om = /^([+-])(\d{2}):?(\d{2})$/.exec(m[8]);
+      if (om) off = (parseInt(om[2], 10) * 60 + parseInt(om[3], 10)) * (om[1] === "-" ? -1 : 1);
+    }
+    var fracMs = m[7] ? Math.floor(parseInt((m[7] + "000000").slice(0, 6), 10) / 1000) : 0;
+    var r = makeTs(parseInt(m[1], 10), parseInt(m[2], 10), parseInt(m[3], 10),
+      m[4] !== undefined ? parseInt(m[4], 10) : 0,
+      m[5] !== undefined ? parseInt(m[5], 10) : 0,
+      m[6] !== undefined ? parseInt(m[6], 10) : 0, fracMs, off);
+    if (r) return r;
+  }
+  var f = /^(\d{1,2})\/(\d{1,2})\/(\d{4}) (\d{1,2}):(\d{2})$/.exec(t);
+  if (f) {
+    var r1 = makeTs(+f[3], +f[2], +f[1], +f[4], +f[5], 0, 0, 0);
+    if (r1) return r1;
+    var r2 = makeTs(+f[3], +f[1], +f[2], +f[4], +f[5], 0, 0, 0);
+    if (r2) return r2;
+    return null;
+  }
+  var g = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(t);
+  if (g) {
+    var s1 = makeTs(+g[3], +g[2], +g[1], 0, 0, 0, 0, 0);
+    if (s1) return s1;
+    var s2 = makeTs(+g[3], +g[1], +g[2], 0, 0, 0, 0, 0);
+    if (s2) return s2;
+    return null;
+  }
+  return null;
+}
+function parseEscalationCount(text) {
+  if (text === null || text === undefined) return [0, true];
+  var t = String(text).trim();
+  if (!t) return [0, true];
+  if (!/^[+-]?\d+$/.test(t)) return [0, false];
+  var n = parseInt(t, 10);
+  if (n < 0) return [0, false];
+  return [n, true];
+}
+function findColumn(header, names) {
+  for (var i = 0; i < names.length; i++) if (header.indexOf(names[i]) >= 0) return names[i];
+  return null;
+}
+function fmt1(x) {
+  // Python "%.1f" style rounding: half to even on the decimal value.
+  var neg = x < 0, a = Math.abs(x);
+  var s = a.toFixed(10);
+  var dot = s.indexOf(".");
+  var intPart = s.slice(0, dot), frac = s.slice(dot + 1);
+  var keep = parseInt(frac.charAt(0), 10), rest = frac.slice(1);
+  var up = false;
+  var d0 = parseInt(rest.charAt(0), 10);
+  if (d0 > 5) up = true;
+  else if (d0 === 5) {
+    if (/[1-9]/.test(rest.slice(1))) up = true;
+    else if (keep % 2 === 1) up = true;
+  }
+  if (up) {
+    keep += 1;
+    if (keep === 10) { keep = 0; intPart = String(parseInt(intPart, 10) + 1); }
+  }
+  return (neg && (intPart !== "0" || keep !== 0) ? "-" : "") + intPart + "." + keep;
+}
+function pyRound1(x) { return Number(fmt1(x)); }
+function padRight(s, w) { s = String(s); while (s.length < w) s += " "; return s; }
+function padLeft(s, w) { s = String(s); while (s.length < w) s = " " + s; return s; }
+function cmpStr(a, b) { return a < b ? -1 : (a > b ? 1 : 0); }
+function Finding(ticket, rule, severity, message) {
+  return { ticket: ticket, rule: rule, severity: severity, message: message };
+}
+function findingStr(f) { return f.severity.toUpperCase() + " [" + f.rule + "] " + f.ticket + ": " + f.message; }
+function isReopened(t) { return t.reopened_at !== null || !!REOPENED_STATUSES[t.status]; }
+function isEscalated(t) { return t.escalation_count > 0 || t.escalated_at !== null; }
+function hoursBetween(a, b) { return (b.ms - a.ms) / 3600000.0; }
+function parseCsvInput(text, asOf) {
+  var findings = [], tickets = [];
+  var clean = String(text);
+  if (clean.charCodeAt(0) === 0xFEFF) clean = clean.slice(1);
+  var rows = parseCsv(clean);
+  if (rows.length === 0) throw new Error("input is empty, no header row found");
+  var header = rows[0].map(function (n) { return n.trim(); });
+  var idCol = findColumn(header, ["id", "ticket_id"]);
+  if (idCol === null) throw new Error("input has no id or ticket_id column (header is: " + header.join(", ") + ")");
+  var createdCol = findColumn(header, ["created_at", "created", "opened_at"]);
+  if (createdCol === null) throw new Error("input has no created_at column (header is: " + header.join(", ") + ")");
+  var statusCol = findColumn(header, ["status", "state"]);
+  var resolvedCol = findColumn(header, ["resolved_at", "resolved", "solved_at"]);
+  var reopenedCol = findColumn(header, ["reopened_at", "reopened"]);
+  var escalatedCol = findColumn(header, ["escalated_at", "first_escalated_at", "escalation_at"]);
+  var countCol = findColumn(header, ["escalation_count", "escalations", "escalation_times"]);
+  var agentCol = findColumn(header, ["agent", "assignee", "agent_name"]);
+  var teamCol = findColumn(header, ["team", "group"]);
+  var replyCol = findColumn(header, ["last_agent_reply_at", "last_reply_at", "last_agent_response_at"]);
+  var seen = {};
+  for (var r = 1; r < rows.length; r++) {
+    var row = rows[r], lineNumber = r + 1;
+    if (row.length === 0 || row.every(function (c) { return !c.trim(); })) continue;
+    if (row.length !== header.length) {
+      findings.push(Finding("row " + lineNumber, "malformed-row", "error",
+        "row has " + row.length + " fields but the header has " + header.length + ", so the row was skipped"));
+      continue;
+    }
+    var cells = {};
+    header.forEach(function (h, idx) { cells[h] = row[idx].trim(); });
+    var ticketId = cells[idCol] || ("row " + lineNumber);
+    if (seen[ticketId]) {
+      findings.push(Finding(ticketId, "duplicate-ticket-id", "error", "ticket id appears more than once in the export"));
+    } else { seen[ticketId] = 1; }
+    var ticket = {
+      id: ticketId,
+      status: statusCol ? cells[statusCol].toLowerCase() : "",
+      agent: agentCol ? cells[agentCol] : "",
+      team: teamCol ? cells[teamCol] : "",
+      created_at: null, resolved_at: null, reopened_at: null,
+      escalated_at: null, last_agent_reply_at: null, escalation_count: 0, line: lineNumber
+    };
+    var createdRaw = cells[createdCol];
+    if (!createdRaw) {
+      findings.push(Finding(ticketId, "missing-timestamp", "error",
+        "created_at is empty, so the ticket has no open date to measure against"));
+    } else {
+      ticket.created_at = parseTimestamp(createdRaw);
+      if (ticket.created_at === null) {
+        findings.push(Finding(ticketId, "invalid-timestamp", "error",
+          "created_at " + pyRepr(createdRaw) + " is not a readable date"));
+      }
+    }
+    var extras = [[resolvedCol, "resolved_at", "resolved_at"], [reopenedCol, "reopened_at", "reopened_at"],
+      [escalatedCol, "escalated_at", "escalated_at"], [replyCol, "last_agent_reply_at", "last_agent_reply_at"]];
+    extras.forEach(function (triple) {
+      var col = triple[0], key = triple[1], label = triple[2];
+      if (col === null) return;
+      var raw = cells[col];
+      if (!raw) return;
+      var parsed = parseTimestamp(raw);
+      if (parsed === null) {
+        findings.push(Finding(ticketId, "invalid-timestamp", "error", label + " " + pyRepr(raw) + " is not a readable date"));
+      } else { ticket[key] = parsed; }
+    });
+    if (countCol !== null) {
+      var pr = parseEscalationCount(cells[countCol]);
+      if (!pr[1]) {
+        findings.push(Finding(ticketId, "invalid-escalation-count", "error",
+          "escalation_count " + pyRepr(cells[countCol]) + " is not a whole number, so it was treated as 0"));
+      } else { ticket.escalation_count = pr[0]; }
+    }
+    [["created_at", "created_at"], ["resolved_at", "resolved_at"], ["reopened_at", "reopened_at"],
+     ["escalated_at", "escalated_at"], ["last_agent_reply_at", "last_agent_reply_at"]].forEach(function (pair) {
+      var value = ticket[pair[0]];
+      if (value !== null && value.ms > asOf.ms) {
+        findings.push(Finding(ticketId, "future-timestamp", "error",
+          pair[1] + " " + value.fmt + " is after the as-of date " + asOf.fmt));
+      }
+    });
+    tickets.push(ticket);
+  }
+  return { tickets: tickets, findings: findings };
+}
+function auditTickets(tickets, reopenDays, maxEscalations, escalationHours) {
+  var findings = [];
+  tickets.forEach(function (t) {
+    var id = t.id, created = t.created_at, resolved = t.resolved_at,
+        reopened = t.reopened_at, escalated = t.escalated_at,
+        reply = t.last_agent_reply_at, count = t.escalation_count;
+    var escFlag = isEscalated(t), reopFlag = isReopened(t);
+    if (RESOLVED_STATUSES[t.status] && resolved === null) {
+      findings.push(Finding(id, "missing-resolved-date", "error",
+        "status is " + t.status + " but resolved_at is empty, so the resolution cannot be dated"));
+    }
+    if (!t.agent) {
+      findings.push(Finding(id, "missing-agent", "warning",
+        "ticket has no agent assigned, so it cannot be counted in the per-agent summary"));
+    }
+    if (created !== null && resolved !== null && resolved.ms < created.ms) {
+      findings.push(Finding(id, "resolved-before-created", "error",
+        "resolved_at " + resolved.fmt + " is before created_at " + created.fmt));
+    }
+    if (resolved !== null && reopened !== null && reopened.ms < resolved.ms) {
+      findings.push(Finding(id, "reopened-before-resolved", "error",
+        "reopened_at " + reopened.fmt + " is before resolved_at " + resolved.fmt));
+    }
+    if (created !== null && escalated !== null && escalated.ms < created.ms) {
+      findings.push(Finding(id, "escalated-before-created", "error",
+        "escalated_at " + escalated.fmt + " is before created_at " + created.fmt));
+    }
+    if (resolved !== null && escalated !== null && escalated.ms > resolved.ms &&
+        (reopened === null || escalated.ms < reopened.ms)) {
+      findings.push(Finding(id, "escalation-after-resolved", "warning",
+        "escalated_at " + escalated.fmt + " is after resolved_at " + resolved.fmt +
+        " with no reopen in between, so the escalation looks misdated"));
+    }
+    if (count > 0 && escalated === null) {
+      findings.push(Finding(id, "escalation-count-mismatch", "warning",
+        "escalation_count is " + count + " but escalated_at is empty, so the first escalation cannot be dated"));
+    }
+    if (count === 0 && escalated !== null) {
+      findings.push(Finding(id, "escalation-count-mismatch", "warning",
+        "escalated_at is set but escalation_count is 0, so the count and the date disagree"));
+    }
+    if (escFlag) {
+      var display = count > 0 ? count : 1;
+      findings.push(Finding(id, "escalated-ticket", "warning",
+        "ticket was escalated " + display + " time" + (display === 1 ? "" : "s")));
+      if (count >= 2) {
+        findings.push(Finding(id, "multiple-escalations", "warning", "ticket was escalated " + count + " times"));
+      }
+      if (count > maxEscalations) {
+        findings.push(Finding(id, "escalation-limit-exceeded", "error",
+          "ticket was escalated " + count + " times, over the limit of " + maxEscalations));
+      }
+      if (created !== null && escalated !== null) {
+        var wait = hoursBetween(created, escalated);
+        if (wait > escalationHours) {
+          findings.push(Finding(id, "slow-first-escalation", "warning",
+            "first escalation came " + fmt1(wait) + " hours after the ticket opened, over the limit of " + escalationHours + " hours"));
+        }
+      }
+    }
+    if (reopFlag) {
+      findings.push(Finding(id, "reopened-ticket", "warning", "ticket was reopened after being resolved"));
+      if (resolved !== null && reopened !== null) {
+        var gap = (reopened.ms - resolved.ms) / 86400000.0;
+        if (gap >= 0 && gap <= reopenDays) {
+          findings.push(Finding(id, "quick-reopen", "warning",
+            "ticket was reopened " + fmt1(gap) + " days after being resolved, within the " + reopenDays + " day window"));
+        }
+      }
+      if (reopened !== null) {
+        if (reply === null || reply.ms <= reopened.ms) {
+          findings.push(Finding(id, "reopened-no-reply", "error",
+            "ticket was reopened on " + reopened.fmt + " and no agent has replied since, so the customer is waiting"));
+        }
+      }
+    }
+  });
+  return findings;
+}
+function summarize(tickets, findings) {
+  var errors = findings.filter(function (f) { return f.severity === "error"; }).length;
+  var warnings = findings.filter(function (f) { return f.severity === "warning"; }).length;
+  var reopened = tickets.filter(isReopened).length;
+  var escalated = tickets.filter(isEscalated).length;
+  var waits = [];
+  tickets.forEach(function (t) {
+    if (t.created_at !== null && t.escalated_at !== null && t.escalated_at.ms >= t.created_at.ms) {
+      waits.push(hoursBetween(t.created_at, t.escalated_at));
+    }
+  });
+  var perAgent = {};
+  tickets.forEach(function (t) {
+    var agent = t.agent || "(unassigned)";
+    if (!perAgent[agent]) perAgent[agent] = { agent: agent, tickets: 0, escalated: 0, reopened: 0, no_reply: 0, waits: [] };
+    var rowA = perAgent[agent];
+    rowA.tickets += 1;
+    if (isEscalated(t)) rowA.escalated += 1;
+    if (isReopened(t)) {
+      rowA.reopened += 1;
+      if (t.reopened_at !== null && (t.last_agent_reply_at === null || t.last_agent_reply_at.ms <= t.reopened_at.ms)) rowA.no_reply += 1;
+    }
+    if (t.created_at !== null && t.escalated_at !== null && t.escalated_at.ms >= t.created_at.ms) {
+      rowA.waits.push(hoursBetween(t.created_at, t.escalated_at));
+    }
+  });
+  var agents = Object.keys(perAgent).sort(cmpStr).map(function (k) {
+    var r = perAgent[k], w = r.waits;
+    return { agent: r.agent, tickets: r.tickets, escalated: r.escalated, reopened: r.reopened,
+      no_reply: r.no_reply,
+      avg: w.length ? pyRound1(w.reduce(function (a, b) { return a + b; }, 0) / w.length) : null };
+  });
+  var perTeam = {};
+  tickets.forEach(function (t) {
+    var team = t.team || "(no team)";
+    if (!perTeam[team]) perTeam[team] = { team: team, tickets: 0, escalated: 0, reopened: 0 };
+    var rt = perTeam[team];
+    rt.tickets += 1;
+    if (isEscalated(t)) rt.escalated += 1;
+    if (isReopened(t)) rt.reopened += 1;
+  });
+  var teams = Object.keys(perTeam).sort(cmpStr).map(function (k) { return perTeam[k]; });
+  var total = tickets.length;
+  return {
+    tickets: total, findings: findings.length, errors: errors, warnings: warnings,
+    reopened: reopened, escalated: escalated,
+    rate: total ? pyRound1(100.0 * escalated / total) : 0.0,
+    avg: waits.length ? pyRound1(waits.reduce(function (a, b) { return a + b; }, 0) / waits.length) : null,
+    per_agent: agents, per_team: teams
+  };
+}
+function renderText(tickets, findings, summary) {
+  var lines = findings.map(findingStr);
+  lines.push("");
+  lines.push("Tickets: " + summary.tickets + ", findings: " + summary.findings +
+    ", errors: " + summary.errors + ", warnings: " + summary.warnings);
+  lines.push("Reopened: " + summary.reopened + ", escalated: " + summary.escalated +
+    ", escalation rate: " + fmt1(summary.rate) + "%");
+  if (summary.avg === null) lines.push("Average hours to first escalation: none");
+  else lines.push("Average hours to first escalation: " + fmt1(summary.avg));
+  lines.push("");
+  lines.push("Per-agent summary:");
+  lines.push(padRight("agent", 12) + " " + padLeft("tickets", 7) + " " + padLeft("escalated", 10) + " " +
+    padLeft("reopened", 9) + " " + padLeft("no-reply", 9) + " " + padLeft("avg hours", 10));
+  summary.per_agent.forEach(function (r) {
+    var avg = r.avg !== null ? fmt1(r.avg) : "-";
+    lines.push(padRight(r.agent, 12) + " " + padLeft(r.tickets, 7) + " " + padLeft(r.escalated, 10) + " " +
+      padLeft(r.reopened, 9) + " " + padLeft(r.no_reply, 9) + " " + padLeft(avg, 10));
+  });
+  lines.push("");
+  lines.push("Per-team summary:");
+  summary.per_team.forEach(function (r) {
+    lines.push(r.team + ": " + r.tickets + " tickets, " + r.escalated + " escalated, " + r.reopened + " reopened");
+  });
+  if (summary.findings === 0) { lines.push(""); lines.push("All tickets clean."); }
+  return lines.join("\n") + "\n";
+}
+function optInt(v, dflt) {
+  if (v === undefined || v === null || v === "") return dflt;
+  var n = parseInt(String(v), 10);
+  return isNaN(n) ? dflt : n;
+}
+window.runTool = function (inputText, options) {
+  options = options || {};
+  var reopenDays = optInt(options.reopenDays, 7);
+  var maxEscalations = optInt(options.maxEscalations, 2);
+  var escalationHours = optInt(options.escalationHours, 24);
+  if (reopenDays < 0) return "error: --reopen-days must be at least 0\n";
+  if (maxEscalations < 0) return "error: --max-escalations must be at least 0\n";
+  if (escalationHours < 0) return "error: --escalation-hours must be at least 0\n";
+  var asOf;
+  if (options.asOf === undefined || options.asOf === null || String(options.asOf).trim() === "") {
+    var now = new Date();
+    asOf = { ms: now.getTime(), fmt: now.getUTCFullYear() + "-" + pad2(now.getUTCMonth() + 1) + "-" +
+      pad2(now.getUTCDate()) + " " + pad2(now.getUTCHours()) + ":" + pad2(now.getUTCMinutes()) };
+  } else {
+    asOf = parseTimestamp(String(options.asOf));
+    if (asOf === null) return "error: --as-of " + pyRepr(String(options.asOf)) + " is not a readable date\n";
+  }
+  var parsed;
+  try { parsed = parseCsvInput(inputText || "", asOf); }
+  catch (e) { return "error: " + e.message + "\n"; }
+  var findings = parsed.findings.concat(
+    auditTickets(parsed.tickets, reopenDays, maxEscalations, escalationHours));
+  var summary = summarize(parsed.tickets, findings);
+  return renderText(parsed.tickets, findings, summary);
+};
+</script>
+<script>
+var SAMPLE = "id,subject,status,agent,team,created_at,resolved_at,reopened_at,escalation_count,escalated_at,last_agent_reply_at\nT-101,Refund not received,solved,Ana,Billing,2026-11-01 09:00,2026-11-02 10:00,,0,,2026-11-02 09:30\nT-102,Invoice is wrong,solved,Ben,Billing,2026-11-01 08:00,2026-11-03 12:00,,1,2026-11-03 10:00,2026-11-03 11:00\nT-103,Order never arrived,open,Ana,Billing,2026-11-01 09:00,2026-11-02 09:00,2026-11-04 09:00,0,,2026-11-05 10:00\nT-104,App crashes on login,open,Cara,Tech,2026-11-01 10:00,2026-11-02 09:00,2026-11-05 09:00,0,,2026-11-02 08:00\nT-105,Data export is broken,solved,Dan,Tech,2026-11-01 09:00,2026-11-06 10:00,,3,2026-11-01 12:00,2026-11-06 09:00\nT-101,Refund not received,solved,Ana,Billing,2026-11-01 09:00,2026-11-02 10:00,,0,,2026-11-02 09:30\nT-107,Password reset link expired,open,Ben,Tech,not-a-date,,,0,,\nT-108,Feature request for reports,open,Cara,Tech,2026-12-01 09:00,,,0,,\nT-109,Charge is duplicated,solved,Ana,Billing,2026-11-05 09:00,2026-11-04 09:00,,0,,2026-11-04 08:00\nT-110,Delivery address wrong,open,Ben,Billing,2026-11-01 09:00,2026-11-06 09:00,2026-11-05 09:00,0,,2026-11-06 10:00\nT-111,API returns 500 errors,open,Cara,Tech,2026-11-01 09:00,,,2,,2026-11-02 09:00\nT-112,Cancel my subscription,solved,Dan,Tech,2026-11-01 09:00,2026-11-03 09:00,,0,2026-11-04 10:00,2026-11-03 08:00\nT-113,Where is my invoice?,open,,Billing,2026-11-01 09:00,,,0,,\nT-114,Slow dashboard load,open,Ben,Tech,2026-11-01 09:00,,,0,,2026-11-01 10:00,extra-field\nT-115,Two-factor code not arriving,open,Cara,Tech,2026-11-01 09:00,,,many,,2026-11-01 10:00\nT-116,Update my billing email,solved,Ana,Billing,2026-11-01 09:00,,,0,,2026-11-01 10:00\nT-117,Webhook keeps failing,open,Dan,Tech,2026-11-02 09:00,,,1,2026-11-01 09:00,2026-11-02 10:00\nT-118,How do I change my plan?,solved,Ana,Billing,2026-11-01 09:00,2026-11-02 11:00,,0,,2026-11-02 10:00\n";
+var inputEl = document.getElementById("input");
+var outEl = document.getElementById("out");
+var lastReport = "";
+document.getElementById("file").addEventListener("change", function (ev) {
+  var f = ev.target.files && ev.target.files[0];
+  if (!f) return;
+  var reader = new FileReader();
+  reader.onload = function () { inputEl.value = String(reader.result || ""); };
+  reader.readAsText(f);
+});
+document.getElementById("sample").addEventListener("click", function () {
+  inputEl.value = SAMPLE;
+});
+document.getElementById("run").addEventListener("click", function () {
+  var options = {
+    reopenDays: document.getElementById("opt-reopen").value,
+    maxEscalations: document.getElementById("opt-maxesc").value,
+    escalationHours: document.getElementById("opt-eschours").value,
+    asOf: document.getElementById("opt-asof").value
+  };
+  try {
+    lastReport = window.runTool(inputEl.value, options);
+    outEl.textContent = lastReport;
+  } catch (e) {
+    lastReport = "ERROR: " + e.message + "\n";
+    outEl.textContent = lastReport;
+  }
+});
+document.getElementById("download").addEventListener("click", function () {
+  var text = lastReport || outEl.textContent;
+  var blob = new Blob([text], { type: "text/plain" });
+  var url = URL.createObjectURL(blob);
+  var a = document.createElement("a");
+  a.href = url;
+  a.download = "support-escalation-report.txt";
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+});
+</script>
+</body>
+</html>

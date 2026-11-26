@@ -1,0 +1,4 @@
+id,subject,status,agent,team,created_at,resolved_at,reopened_at,escalation_count,escalated_at,last_agent_reply_at
+T-201,Refund processed,solved,Ana,Billing,2026-11-01 09:00,2026-11-02 10:00,,0,,2026-11-02 09:30
+T-202,Delivery date question,open,Ben,Billing,2026-11-01 09:00,,,0,,2026-11-01 10:00
+T-203,Plan upgrade confirmed,solved,Cara,Tech,2026-11-01 09:00,2026-11-02 11:00,,0,,2026-11-02 10:00

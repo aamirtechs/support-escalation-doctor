@@ -1,0 +1,3 @@
+id,subject,status,agent,team,created_at,resolved_at,reopened_at,escalation_count,escalated_at,last_agent_reply_at
+T-301,Invoice question,solved,Ana,Billing,2026-11-01 09:00,2026-11-02 10:00,,1,2026-11-01 12:00,2026-11-02 09:30
+T-302,Order arrived late,open,Ben,Billing,2026-11-01 09:00,2026-11-02 09:00,2026-11-12 09:00,0,,2026-11-13 10:00

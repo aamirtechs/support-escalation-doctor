@@ -1,0 +1,19 @@
+id,subject,status,agent,team,created_at,resolved_at,reopened_at,escalation_count,escalated_at,last_agent_reply_at
+T-101,Refund not received,solved,Ana,Billing,2026-11-01 09:00,2026-11-02 10:00,,0,,2026-11-02 09:30
+T-102,Invoice is wrong,solved,Ben,Billing,2026-11-01 08:00,2026-11-03 12:00,,1,2026-11-03 10:00,2026-11-03 11:00
+T-103,Order never arrived,open,Ana,Billing,2026-11-01 09:00,2026-11-02 09:00,2026-11-04 09:00,0,,2026-11-05 10:00
+T-104,App crashes on login,open,Cara,Tech,2026-11-01 10:00,2026-11-02 09:00,2026-11-05 09:00,0,,2026-11-02 08:00
+T-105,Data export is broken,solved,Dan,Tech,2026-11-01 09:00,2026-11-06 10:00,,3,2026-11-01 12:00,2026-11-06 09:00
+T-101,Refund not received,solved,Ana,Billing,2026-11-01 09:00,2026-11-02 10:00,,0,,2026-11-02 09:30
+T-107,Password reset link expired,open,Ben,Tech,not-a-date,,,0,,
+T-108,Feature request for reports,open,Cara,Tech,2026-12-01 09:00,,,0,,
+T-109,Charge is duplicated,solved,Ana,Billing,2026-11-05 09:00,2026-11-04 09:00,,0,,2026-11-04 08:00
+T-110,Delivery address wrong,open,Ben,Billing,2026-11-01 09:00,2026-11-06 09:00,2026-11-05 09:00,0,,2026-11-06 10:00
+T-111,API returns 500 errors,open,Cara,Tech,2026-11-01 09:00,,,2,,2026-11-02 09:00
+T-112,Cancel my subscription,solved,Dan,Tech,2026-11-01 09:00,2026-11-03 09:00,,0,2026-11-04 10:00,2026-11-03 08:00
+T-113,Where is my invoice?,open,,Billing,2026-11-01 09:00,,,0,,
+T-114,Slow dashboard load,open,Ben,Tech,2026-11-01 09:00,,,0,,2026-11-01 10:00,extra-field
+T-115,Two-factor code not arriving,open,Cara,Tech,2026-11-01 09:00,,,many,,2026-11-01 10:00
+T-116,Update my billing email,solved,Ana,Billing,2026-11-01 09:00,,,0,,2026-11-01 10:00
+T-117,Webhook keeps failing,open,Dan,Tech,2026-11-02 09:00,,,1,2026-11-01 09:00,2026-11-02 10:00
+T-118,How do I change my plan?,solved,Ana,Billing,2026-11-01 09:00,2026-11-02 11:00,,0,,2026-11-02 10:00
